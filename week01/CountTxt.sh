@@ -1,3 +1,3 @@
 #!/bin/bash
 count=$(find . -type f -name "*.txt" -print0 | tr -cd '\0' | wc -c)
-echo "ÎÄ¼ş¼ĞÄÚ txt ÊıÁ¿£º$count"
+echo "æ–‡ä»¶å¤¹å†… txt æ•°é‡ï¼š$count"
