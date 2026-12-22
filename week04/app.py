@@ -1,12 +1,12 @@
-"""v3：加上按关键词过滤 —— 支持 GET /todos?q=关键词。
+"""v4：把 SQL 拼字符串改成参数化查询，并处理 LIKE 的通配符。
 
-和 v2 相比：
-- GET 带 ?q=xxx 时，只返回标题里包含 xxx 的待办
-- 一条都没匹配上时，返回 404
+v3 的两个问题：
+1. 关键词直接拼进 SQL —— 搜 `' OR 1=1 --` 会把全表拖出来（SQL 注入）
+2. 关键词里的 % 和 _ 会被 LIKE 当成通配符 —— 搜 100% 会把 100 元也搜出来
 
-这一版的写法还很粗糙：
-- 把关键词直接拼进 SQL 字符串（v4 会改成参数化查询）
-- 仍然没有输入校验
+v4 的改法：
+1. 用 ? 占位符，把关键词作为参数单独传给 execute
+2. 写一个 _escape_like 把 %、_、\\ 转义，SQL 里配 ESCAPE '\\'
 """
 
 import json
@@ -34,6 +34,11 @@ def init_db():
         """)
 
 
+def escape_like(text):
+    """把 LIKE 的通配符转义掉：先转反斜杠本身，再转 % 和 _。"""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
@@ -41,10 +46,10 @@ class Handler(BaseHTTPRequestHandler):
 
         with connect() as conn:
             if keyword:
-                # 注意：这里直接把 keyword 拼进了 SQL —— 能跑，但不安全，v4 会改掉
+                # 参数化查询：SQL 里写 ?，值通过第二个参数传
                 sql = ("SELECT id, title, done FROM todos "
-                       "WHERE title LIKE '%" + keyword + "%' ORDER BY id")
-                rows = conn.execute(sql).fetchall()
+                       "WHERE title LIKE ? ESCAPE '\\' ORDER BY id")
+                rows = conn.execute(sql, ("%" + escape_like(keyword) + "%",)).fetchall()
             else:
                 rows = conn.execute(
                     "SELECT id, title, done FROM todos ORDER BY id"
@@ -84,5 +89,5 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     init_db()
-    print("v3 启动：http://127.0.0.1:8000")
+    print("v4 启动：http://127.0.0.1:8000")
     ThreadingHTTPServer(("127.0.0.1", 8000), Handler).serve_forever()
