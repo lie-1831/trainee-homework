@@ -1,82 +1,45 @@
-"""v4：把 SQL 拼字符串改成参数化查询，并处理 LIKE 的通配符。
-
-v3 的两个问题：
-1. 关键词直接拼进 SQL —— 搜 `' OR 1=1 --` 会把全表拖出来（SQL 注入）
-2. 关键词里的 % 和 _ 会被 LIKE 当成通配符 —— 搜 100% 会把 100 元也搜出来
-
-v4 的改法：
-1. 用 ? 占位符，把关键词作为参数单独传给 execute
-2. 写一个 _escape_like 把 %、_、\\ 转义，SQL 里配 ESCAPE '\\'
-"""
+"""v5：HTTP 层 —— 只负责收请求、找路由、回响应；数据的事全部交给 store.py。"""
 
 import json
-import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-DB_PATH = "todos.db"
-
-
-def connect():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
-
-
-def init_db():
-    with connect() as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS todos (
-                id    INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT    NOT NULL,
-                done  INTEGER NOT NULL DEFAULT 0
-            )
-        """)
-
-
-def escape_like(text):
-    """把 LIKE 的通配符转义掉：先转反斜杠本身，再转 % 和 _。"""
-    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+from store import TodoStore
 
 
 class Handler(BaseHTTPRequestHandler):
+    store = None   # 由 __main__ 里赋值
+
     def do_GET(self):
         parsed = urlparse(self.path)
-        keyword = parse_qs(parsed.query).get("q", [None])[0]
+        path = parsed.path
 
-        with connect() as conn:
-            if keyword:
-                # 参数化查询：SQL 里写 ?，值通过第二个参数传
-                sql = ("SELECT id, title, done FROM todos "
-                       "WHERE title LIKE ? ESCAPE '\\' ORDER BY id")
-                rows = conn.execute(sql, ("%" + escape_like(keyword) + "%",)).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT id, title, done FROM todos ORDER BY id"
-                ).fetchall()
-
-        todos = [{"id": r["id"], "title": r["title"], "done": bool(r["done"])}
-                 for r in rows]
-
-        if keyword and not todos:
-            self._send(404, {"error": "没有匹配的待办"})
-            return
-        self._send(200, todos)
+        if path == "/todos":
+            keyword = parse_qs(parsed.query).get("q", [None])[0]
+            todos = self.store.list_todos(keyword)
+            if keyword and not todos:
+                self._send(404, {"error": "没有匹配的待办"})
+                return
+            self._send(200, {"total": len(todos), "items": todos})
+        elif path.startswith("/todos/"):
+            raw = path.split("/")[-1]
+            try:
+                todo_id = int(raw)
+            except ValueError:
+                self._send(400, {"error": "id 必须是整数"})
+                return
+            todo = self.store.get_todo(todo_id)
+            if todo is None:
+                self._send(404, {"error": "待办不存在"})
+                return
+            self._send(200, todo)
+        else:
+            self._send(404, {"error": "没有这个路径"})
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
         data = json.loads(self.rfile.read(length).decode("utf-8"))
-
-        with connect() as conn:
-            cur = conn.execute(
-                "INSERT INTO todos (title) VALUES (?)", (data["title"],)
-            )
-            new_id = cur.lastrowid
-            row = conn.execute(
-                "SELECT id, title, done FROM todos WHERE id = ?", (new_id,)
-            ).fetchone()
-
-        todo = {"id": row["id"], "title": row["title"], "done": bool(row["done"])}
+        todo = self.store.create_todo(data["title"])
         self._send(201, todo)
 
     def _send(self, status, payload):
@@ -88,6 +51,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    init_db()
-    print("v4 启动：http://127.0.0.1:8000")
+    store = TodoStore("todos.db")
+    store.init_db()
+    Handler.store = store
+    print("v5 启动：http://127.0.0.1:8000")
     ThreadingHTTPServer(("127.0.0.1", 8000), Handler).serve_forever()
