@@ -1,14 +1,11 @@
-"""v6：补齐输入校验和统一的错误处理 —— 请求再怪也不会把服务打崩。
+#!/usr/bin/env python3
+"""待办清单服务：只依赖 Python 标准库（http.server + sqlite3）。
 
-和 v5 相比：
-- 新增 ApiError：校验不过就 raise，在 _dispatch 里统一转成 JSON 错误响应
-- 所有请求先走 _dispatch，路由集中在一个地方
-- POST 逐项校验：Content-Type、Content-Length、UTF-8、JSON 语法、字段名、类型和长度（请求体上限 8 KB）
-- GET 校验：未知参数、空关键词、过长关键词
-- 路径不对 404，方法不对 405，意外异常兜底 500
-- 响应补上 Content-Length，客户端能准确知道响应有多长
-- 支持 --host / --port / --db 命令行参数；build_server() 方便测试起临时服务
+启动：python app.py --port 8000 --db data/todos.db
+接口：GET /todos、GET /todos?q=关键词、GET /todos/{id}、POST /todos、GET /healthz
 """
+
+from __future__ import annotations
 
 import argparse
 import json
@@ -26,31 +23,34 @@ MAX_BODY_BYTES = 8 * 1024
 
 
 class ApiError(Exception):
-    """业务层主动抛出的错误：带 HTTP 状态码、机器可读的 code 和给人看的 message。"""
+    """业务层主动抛出的错误：带 HTTP 状态码 + 机器可读 code + 人话 message。"""
 
-    def __init__(self, status, code, message):
+    def __init__(self, status: HTTPStatus, code: str, message: str) -> None:
         super().__init__(message)
         self.status = status
         self.code = code
         self.message = message
 
 
-class Handler(BaseHTTPRequestHandler):
-    store = None  # 由 build_server 注入
+class TodoHandler(BaseHTTPRequestHandler):
+    server_version = "TodoService/1.0"
+    protocol_version = "HTTP/1.1"
+    store: TodoStore = None  # type: ignore[assignment]  # 由 build_server 注入
 
-    def do_GET(self):
+    # ---- HTTP 方法入口：全部收敛到 _dispatch ----
+    def do_GET(self) -> None:
         self._dispatch("GET")
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         self._dispatch("POST")
 
-    def do_PUT(self):
+    def do_PUT(self) -> None:
         self._dispatch("PUT")
 
-    def do_DELETE(self):
+    def do_DELETE(self) -> None:
         self._dispatch("DELETE")
 
-    def _dispatch(self, method):
+    def _dispatch(self, method: str) -> None:
         try:
             parsed = urlparse(self.path)
             path = parsed.path.rstrip("/") or "/"
@@ -69,19 +69,21 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "method_not_allowed",
                                    f"{method} 不支持 /todos/{{id}}")
                 self._get_todo(todo_id)
+            elif path == "/healthz":
+                self._send_json(HTTPStatus.OK, {"status": "ok"})
             else:
                 raise ApiError(HTTPStatus.NOT_FOUND, "not_found", f"没有这个路径：{path}")
 
         except ApiError as err:
             # 预期内的错误：按约定返回 400/404/405 等
             self._send_json(err.status, {"error": err.message, "code": err.code})
-        except Exception as exc:  # 兜底，绝不能让异常把连接裸断
+        except Exception as exc:  # noqa: BLE001  # 兜底，绝不能让异常把连接裸断
             self.log_error("unhandled exception: %r", exc)
             self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR,
                             {"error": "服务器内部错误", "code": "internal_error"})
 
     # ---- 各端点实现 ----
-    def _list_todos(self, query):
+    def _list_todos(self, query: dict) -> None:
         unknown = set(query) - {"q"}
         if unknown:
             raise ApiError(HTTPStatus.BAD_REQUEST, "unknown_query_param",
@@ -103,13 +105,13 @@ class Handler(BaseHTTPRequestHandler):
 
         self._send_json(HTTPStatus.OK, {"total": len(todos), "items": todos})
 
-    def _get_todo(self, todo_id):
+    def _get_todo(self, todo_id: int) -> None:
         todo = self.store.get_todo(todo_id)
         if todo is None:
             raise ApiError(HTTPStatus.NOT_FOUND, "todo_not_found", f"id={todo_id} 的待办不存在")
         self._send_json(HTTPStatus.OK, todo)
 
-    def _create_todo(self):
+    def _create_todo(self) -> None:
         payload = self._read_json_body()
 
         if not isinstance(payload, dict):
@@ -132,10 +134,11 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(HTTPStatus.BAD_REQUEST, "invalid_done", "done 必须是布尔值")
 
         todo = self.store.create_todo(title, done)
-        self._send_json(HTTPStatus.CREATED, todo)
+        self._send_json(HTTPStatus.CREATED, todo,
+                        extra_headers={"Location": f"/todos/{todo['id']}"})
 
     # ---- 请求体 / 参数解析 ----
-    def _read_json_body(self):
+    def _read_json_body(self) -> object:
         ctype = self.headers.get("Content-Type", "")
         if not ctype.lower().startswith("application/json"):
             raise ApiError(HTTPStatus.BAD_REQUEST, "unsupported_content_type",
@@ -167,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(HTTPStatus.BAD_REQUEST, "invalid_json", f"JSON 解析失败：{exc.msg}")
 
     @staticmethod
-    def _parse_id(raw):
+    def _parse_id(raw: str) -> int:
         try:
             todo_id = int(raw)
         except ValueError:
@@ -177,37 +180,41 @@ class Handler(BaseHTTPRequestHandler):
         return todo_id
 
     # ---- 响应 ----
-    def _send_json(self, status, payload):
+    def _send_json(self, status: HTTPStatus, payload: object,
+                   extra_headers: dict | None = None) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        for key, value in (extra_headers or {}).items():
+            self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, fmt, *args):
+    def log_message(self, fmt: str, *args) -> None:
         sys.stderr.write("[%s] %s %s\n" % (self.log_date_time_string(),
                                            self.address_string(), fmt % args))
 
 
-def build_server(host, port, db_path):
+def build_server(host: str, port: int, db_path: str) -> ThreadingHTTPServer:
     """建库 + 绑定端口；测试里也用它（port=0 让系统分配空闲端口）。"""
     store = TodoStore(db_path)
     store.init_db()
-    handler = type("BoundHandler", (Handler,), {"store": store})
+    handler = type("BoundTodoHandler", (TodoHandler,), {"store": store})
     return ThreadingHTTPServer((host, port), handler)
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description="待办清单服务（标准库版）")
     parser.add_argument("--host", default=os.environ.get("TODO_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("TODO_PORT", "8000")))
-    parser.add_argument("--db", default=os.environ.get("TODO_DB", "todos.db"))
+    parser.add_argument("--db", default=os.environ.get("TODO_DB", "data/todos.db"))
     args = parser.parse_args()
 
     httpd = build_server(args.host, args.port, args.db)
     host, port = httpd.server_address[:2]
-    print(f"v6 启动：http://{host}:{port}（数据库：{os.path.abspath(args.db)}）")
+    print(f"TodoService 已启动：http://{host}:{port}")
+    print(f"数据库文件：{os.path.abspath(args.db)}")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
