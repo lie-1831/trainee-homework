@@ -1,10 +1,6 @@
-"""v5：把数据访问拆到单独一层 —— store.py 只管 SQL，app.py 只管 HTTP。
+"""v6：数据访问层 —— 和 v5 相同，只多了一处：create_todo 支持 done 参数。
 
-和 v4 相比：
-- 新增 store.py：TodoStore 类，建表 / 查全部 / 查单条 / 新增 / 按关键词查
-- app.py 里不再出现 SQL，所有数据操作都调 self.store
-- 新增 GET /todos/{id}：查单条，找不到返回 404
-- 列表响应从「数组」改成 {"total": N, "items": [...]}
+v6 的 POST 会校验 done 字段并把它传下来，所以这里要多接一个参数。
 """
 
 import sqlite3
@@ -51,9 +47,12 @@ class TodoStore:
             ).fetchone()
         return _row_to_dict(row) if row is not None else None
 
-    def create_todo(self, title):
+    def create_todo(self, title, done=False):
         with self._connect() as conn:
-            cur = conn.execute("INSERT INTO todos (title) VALUES (?)", (title,))
+            cur = conn.execute(
+                "INSERT INTO todos (title, done) VALUES (?, ?)",
+                (title, 1 if done else 0),
+            )
             new_id = cur.lastrowid
             row = conn.execute(
                 "SELECT id, title, done FROM todos WHERE id = ?", (new_id,)
