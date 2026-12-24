@@ -18,6 +18,8 @@ cd week04
 python3 app.py --port 8000 --db data/todos.db
 ```
 
+![alt text](启动服务.png)
+
 看到下面两行就是起来了：
 
 ```
@@ -69,14 +71,10 @@ curl -s http://127.0.0.1:8000/healthz
 curl -s http://127.0.0.1:8000/todos
 
 # 新增一条
-curl -s -X POST http://127.0.0.1:8000/todos \
-  -H "Content-Type: application/json" \
-  -d '{"title":"buy milk"}'
+curl -s -X POST http://127.0.0.1:8000/todos -H "Content-Type: application/json" -d '{"title":"buy milk"}'
 
 # 新增一条（已完成）
-curl -s -X POST http://127.0.0.1:8000/todos \
-  -H "Content-Type: application/json" \
-  -d '{"title":"write report","done":true}'
+curl -s -X POST http://127.0.0.1:8000/todos -H "Content-Type: application/json" -d '{"title":"write report","done":true}'
 
 # 按关键词过滤
 curl -s "http://127.0.0.1:8000/todos?q=milk"
@@ -89,18 +87,16 @@ curl -s -i http://127.0.0.1:8000/todos/999
 curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8000/todos/999
 
 # 400 示例：JSON 缺 title
-curl -s -X POST http://127.0.0.1:8000/todos \
-  -H "Content-Type: application/json" \
-  -d '{"done":true}'
+curl -s -X POST http://127.0.0.1:8000/todos -H "Content-Type: application/json" -d '{"done":true}'
 
 # 400 示例：Content-Type 不对
-curl -s -X POST http://127.0.0.1:8000/todos \
-  -H "Content-Type: text/plain" \
-  -d '{"title":"x"}'
+curl -s -X POST http://127.0.0.1:8000/todos -H "Content-Type: text/plain" -d '{"title":"x"}'
 
 # 404 示例：关键词无匹配
 curl -s "http://127.0.0.1:8000/todos?q=nothinghere"
 ```
+
+![alt text](curl示例.png)
 
 ### 中文标题怎么发
 
@@ -141,12 +137,16 @@ sqlite3 data/todos.db "select id, title, done, created_at from todos;"
 sqlite3 data/todos.db ".schema"
 ```
 
+![alt text](查看数据库.png)
+
 ## 7. 跑测试
 
 ```bash
 cd week04
 python3 -m unittest test_app -v
 ```
+
+![alt text](测试.png)
 
 ## 8. 验证「重启不丢数据」
 
@@ -164,3 +164,6 @@ python3 app.py --port 8000 --db data/todos.db
 # 4) 数据还在
 curl -s http://127.0.0.1:8000/todos
 ```
+
+![alt text](重启验证-1.png)
+![alt text](重启验证-2.png)
