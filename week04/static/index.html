@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>待办清单</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%232563eb'/%3E%3Cpath d='M3.5 8.2l2.6 2.6 5.6-5.6' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main class="card">
+    <header class="head">
+      <h1>待办清单</h1>
+      <p id="stats" class="stats"></p>
+    </header>
+
+    <form id="add-form" class="add" autocomplete="off">
+      <input id="title" type="text" maxlength="200" placeholder="添加一件要做的事…" aria-label="新待办标题">
+      <button type="submit" class="primary">添加</button>
+    </form>
+
+    <div class="tools">
+      <input id="search" type="search" maxlength="50" placeholder="搜索待办" aria-label="搜索待办">
+      <div class="filters" id="filters">
+        <button type="button" data-filter="all" class="active">全部</button>
+        <button type="button" data-filter="open">未完成</button>
+        <button type="button" data-filter="done">已完成</button>
+      </div>
+    </div>
+
+    <ul id="list" class="list"></ul>
+    <p id="empty" class="empty" hidden></p>
+  </main>
+
+  <div id="toast" class="toast" role="alert" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

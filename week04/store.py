@@ -19,7 +19,7 @@ CREATE INDEX IF NOT EXISTS idx_todos_title ON todos (title);
 
 
 class TodoStore:
-    """一个最小仓储（repository）：增、查、按关键词查。"""
+    """一个最小仓储（repository）：增、查、改、删。"""
 
     def __init__(self, db_path: str) -> None:
         self.db_path = db_path
@@ -63,6 +63,35 @@ class TodoStore:
                 (new_id,),
             ).fetchone()
         return _row_to_dict(row)
+
+    def update_todo(self, todo_id: int, title: Optional[str] = None,
+                    done: Optional[bool] = None) -> Optional[dict]:
+        """只改传进来的字段；两个都没传就等于什么都不改。返回更新后的行，不存在返回 None。"""
+        sets = []
+        params: list = []
+        if title is not None:
+            sets.append("title = ?")
+            params.append(title)
+        if done is not None:
+            sets.append("done = ?")
+            params.append(1 if done else 0)
+        with closing(self._connect()) as conn, conn:
+            if sets:
+                params.append(todo_id)
+                cur = conn.execute(f"UPDATE todos SET {', '.join(sets)} WHERE id = ?", params)
+                if cur.rowcount == 0:
+                    return None
+            row = conn.execute(
+                "SELECT id, title, done, created_at FROM todos WHERE id = ?",
+                (todo_id,),
+            ).fetchone()
+        return _row_to_dict(row) if row is not None else None
+
+    def delete_todo(self, todo_id: int) -> bool:
+        sql = "DELETE FROM todos WHERE id = ?"
+        with closing(self._connect()) as conn, conn:
+            cur = conn.execute(sql, (todo_id,))
+        return cur.rowcount > 0
 
 
 def _escape_like(text: str) -> str:
